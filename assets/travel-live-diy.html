@@ -1,0 +1,1243 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>旅游直播背景 DIY 交互游戏</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+  <script src="https://unpkg.com/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+  <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+  <style>
+    [v-cloak] { display: none; }
+    .canvas-item { touch-action: manipulation; user-select: none; }
+    .canvas-item.dragging { z-index: 50; cursor: grabbing; }
+    
+    /* 动画效果 */
+    @keyframes cloud-float { 0%, 100% { transform: translate(0,0); opacity: 0.8; } 50% { transform: translate(10px,-5px); opacity: 1; } }
+    @keyframes smoke-rise { 0% { transform: translateY(0) scale(1); opacity: 0.6; } 100% { transform: translateY(-20px) scale(1.2); opacity: 0; } }
+    @keyframes neon-blink { 0%, 100% { opacity: 1; filter: brightness(1); } 50% { opacity: 0.85; filter: brightness(1.2); } }
+    @keyframes breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.02); } }
+    @keyframes vibe-bounce { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08); } }
+    @keyframes vibe-fade { 0%, 100% { opacity: 0.7; } 50% { opacity: 1; } }
+    
+    /* 动画类 */
+    .anim-cloud { animation: cloud-float 8s ease-in-out infinite; }
+    .anim-smoke { animation: smoke-rise 4s ease-out infinite; }
+    .anim-neon { animation: neon-blink 2s ease-in-out infinite; }
+    .anim-breathe { animation: breathe 3s ease-in-out infinite; }
+    .anim-bounce { animation: vibe-bounce 1.5s ease-in-out infinite; }
+    .anim-fade { animation: vibe-fade 3s ease-in-out infinite; }
+    
+    /* 布局 */
+    .aspect-9-16 { aspect-ratio: 9 / 16; }
+    
+    /* 自定义滚动条 */
+    ::-webkit-scrollbar {
+      width: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #1e293b;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #475569;
+      border-radius: 3px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #64748b;
+    }
+    
+    /* 按钮悬停效果 */
+    .btn-hover {
+      transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    .btn-hover:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+    }
+    
+    /* 卡片效果 */
+    .card {
+      transition: all 0.3s ease;
+    }
+    .card:hover {
+      box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+    }
+    
+    /* 输入框聚焦效果 */
+    select:focus, input:focus {
+      outline: none;
+      box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.6), 0 0 0 4px rgba(15, 23, 42, 0.9);
+    }
+    
+    /* 平滑过渡 */
+    .smooth-transition {
+      transition: all 0.3s ease;
+    }
+  </style>
+</head>
+<body class="bg-slate-900 text-slate-200 min-h-screen font-sans antialiased" id="app">
+  <!-- 移动端布局 -->
+  <div v-cloak class="lg:hidden flex flex-col min-h-screen bg-slate-900">
+    <!-- 顶部导航栏 -->
+    <header class="bg-slate-800 border-b border-slate-700 p-4">
+      <div class="flex items-center justify-between mb-3">
+        <div class="flex gap-2">
+          <button
+            @click="togglePreviewMode"
+            class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-slate-900 font-medium text-xs btn-hover"
+          >
+            {{ previewMode ? '退出预览' : '预览直播' }}
+          </button>
+          <button
+            v-if="!previewMode"
+            @click="downloadCover"
+            class="px-3 py-1.5 rounded-lg bg-slate-600 hover:bg-slate-500 text-xs btn-hover"
+          >
+            下载
+          </button>
+        </div>
+      </div>
+      <div class="rounded-lg bg-amber-500/15 border border-amber-500/40 px-3 py-2 mb-3">
+        <p class="text-amber-300 font-medium text-sm leading-snug">{{ currentLiveThemeText || '加载中…' }}</p>
+      </div>
+      <div class="flex gap-2 mb-3">
+        <button
+          type="button"
+          @click="applyRandomLiveTheme"
+          class="flex-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-slate-900 text-xs font-medium py-2 btn-hover"
+        >
+          换一换
+        </button>
+        <select
+          v-model="currentThemeId"
+          @change="onThemeChange"
+          class="flex-1 rounded bg-slate-700 border border-slate-600 text-slate-200 text-xs py-2 px-2 min-w-0"
+        >
+          <option v-for="t in filteredThemes" :key="t.id" :value="t.id">{{ t.location }}</option>
+        </select>
+      </div>
+    </header>
+
+    <!-- 中间画布区域 -->
+    <main class="flex-1 flex items-center justify-center p-4 min-h-0">
+      <div
+        class="relative rounded-xl overflow-hidden shadow-2xl border-2 transition-all"
+        :class="previewMode ? 'border-transparent' : 'border-slate-600'"
+        style="width: min(360px, 90vw);"
+      >
+        <div
+          class="aspect-9-16 bg-slate-800 relative overflow-hidden z-0"
+          ref="canvasEl"
+          :class="{ 'ring-0': previewMode, 'ring-2 ring-slate-500': !previewMode }"
+          @mousedown.self="selectedId = null"
+          @touchstart.self="selectedId = null"
+        >
+          <!-- 底景层 -->
+          <div
+            v-if="currentBackground"
+            class="absolute inset-0 z-0"
+          >
+            <img :src="currentBackground.img" :alt="currentBackground.name" class="w-full h-full object-cover" />
+          </div>
+          <div v-else class="absolute inset-0 z-0 bg-slate-700 flex items-center justify-center text-slate-500 text-sm">
+            请从下方选择核心底景
+          </div>
+
+          <!-- 已添加组件层 -->
+          <div
+            v-for="comp in canvasItems"
+            :key="comp.uid"
+            class="absolute z-10 canvas-item select-none"
+            :style="{
+              left: comp.x + 'px',
+              top: comp.y + 'px',
+              width: (comp.w * comp.scale) + 'px',
+              height: (comp.h * comp.scale) + 'px',
+            }"
+            :class="{ 'ring-2 ring-amber-400': selectedId === comp.uid, 'anim-cloud': comp.anim === 'cloud', 'anim-smoke': comp.anim === 'smoke', 'anim-neon': comp.anim === 'neon', 'anim-bounce': comp.anim === 'bounce', 'anim-fade': comp.anim === 'fade' }"
+            @mousedown.prevent="startDrag(comp, $event)"
+            @touchstart.prevent="startDrag(comp, $event)"
+          >
+            <img
+              v-if="comp.type === 'image'"
+              :src="comp.img"
+              :alt="comp.name"
+              class="w-full h-full object-contain pointer-events-none"
+              draggable="false"
+            />
+            <div v-else class="w-full h-full rounded bg-amber-500/20 border border-amber-400/50 flex items-center justify-center text-amber-300 text-xs px-1 text-center">
+              {{ comp.name }}
+            </div>
+            <!-- 选中时：删除 + 缩放 + 拖拽手柄 -->
+            <template v-if="!previewMode && selectedId === comp.uid">
+              <button
+                @click.stop="removeFromCanvas(comp.uid)"
+                @touchstart.stop.prevent="removeFromCanvas(comp.uid)"
+                class="absolute -top-2 -right-2 w-8 h-8 rounded-full bg-red-500 hover:bg-red-400 text-white flex items-center justify-center text-3xl font-bold z-20"
+              >
+                &times;
+              </button>
+              <!-- 拖拽手柄 -->
+              <div 
+                class="absolute top-0 left-0 w-3 h-3 bg-amber-500 rounded-tl cursor-nwse-resize z-20"
+                @mousedown.prevent="startResize(comp, 'nw', $event)"
+                @touchstart.prevent="startResize(comp, 'nw', $event)"
+              ></div>
+              <div 
+                class="absolute top-0 right-0 w-3 h-3 bg-amber-500 rounded-tr cursor-nesw-resize z-20"
+                @mousedown.prevent="startResize(comp, 'ne', $event)"
+                @touchstart.prevent="startResize(comp, 'ne', $event)"
+              ></div>
+              <div 
+                class="absolute bottom-0 left-0 w-3 h-3 bg-amber-500 rounded-bl cursor-nesw-resize z-20"
+                @mousedown.prevent="startResize(comp, 'sw', $event)"
+                @touchstart.prevent="startResize(comp, 'sw', $event)"
+              ></div>
+              <div 
+                class="absolute bottom-0 right-0 w-3 h-3 bg-amber-500 rounded-br cursor-nwse-resize z-20"
+                @mousedown.prevent="startResize(comp, 'se', $event)"
+                @touchstart.prevent="startResize(comp, 'se', $event)"
+              ></div>
+              <div 
+                class="absolute top-1/2 left-0 -translate-y-1/2 w-1 h-6 bg-amber-500 cursor-ew-resize z-20"
+                @mousedown.prevent="startResize(comp, 'w', $event)"
+                @touchstart.prevent="startResize(comp, 'w', $event)"
+              ></div>
+              <div 
+                class="absolute top-1/2 right-0 -translate-y-1/2 w-1 h-6 bg-amber-500 cursor-ew-resize z-20"
+                @mousedown.prevent="startResize(comp, 'e', $event)"
+                @touchstart.prevent="startResize(comp, 'e', $event)"
+              ></div>
+              <div 
+                class="absolute top-0 left-1/2 -translate-x-1/2 w-6 h-1 bg-amber-500 cursor-ns-resize z-20"
+                @mousedown.prevent="startResize(comp, 'n', $event)"
+                @touchstart.prevent="startResize(comp, 'n', $event)"
+              ></div>
+              <div 
+                class="absolute bottom-0 left-1/2 -translate-x-1/2 w-6 h-1 bg-amber-500 cursor-ns-resize z-20"
+                @mousedown.prevent="startResize(comp, 's', $event)"
+                @touchstart.prevent="startResize(comp, 's', $event)"
+              ></div>
+            </template>
+          </div>
+
+          <!-- 主播 + 标题 叠加层（来自 g5_host） -->
+          <div v-if="currentTheme && currentBackground && hostLabel" class="absolute bottom-0 left-0 right-0 z-20 p-3 bg-gradient-to-t from-black/80 to-transparent">
+            <p class="text-amber-300 text-sm truncate anim-breathe">{{ hostLabel }}</p>
+          </div>
+
+          <!-- 预览模式时的全屏氛围遮罩（使用主题 baseColor） -->
+          <div v-if="previewMode && currentTheme && currentTheme.baseColor" class="absolute inset-0 z-30 pointer-events-none" :style="{ background: `linear-gradient(to top, ${currentTheme.baseColor}20, transparent)` }"></div>
+        </div>
+      </div>
+    </main>
+
+    <!-- 底部组件组 -->
+    <div class="bg-slate-800 border-t border-slate-700">
+      <!-- 组件标签栏 -->
+      <div class="flex border-b border-slate-700 overflow-x-auto whitespace-nowrap">
+        <button
+          @click="selectedComponentTab = 'base'"
+          :class="['px-4 py-3 text-xs font-medium transition-all', selectedComponentTab === 'base' ? 'text-amber-400 border-b-2 border-amber-400' : 'text-slate-300 hover:text-slate-200']"
+        >
+          核心底景
+        </button>
+        <button
+          @click="selectedComponentTab = 'core'"
+          :class="['px-4 py-3 text-xs font-medium transition-all', selectedComponentTab === 'core' ? 'text-amber-400 border-b-2 border-amber-400' : 'text-slate-300 hover:text-slate-200']"
+        >
+          场景核心
+        </button>
+        <button
+          @click="selectedComponentTab = 'props'"
+          :class="['px-4 py-3 text-xs font-medium transition-all', selectedComponentTab === 'props' ? 'text-amber-400 border-b-2 border-amber-400' : 'text-slate-300 hover:text-slate-200']"
+        >
+          文化道具
+        </button>
+        <button
+          @click="selectedComponentTab = 'vibe'"
+          :class="['px-4 py-3 text-xs font-medium transition-all', selectedComponentTab === 'vibe' ? 'text-amber-400 border-b-2 border-amber-400' : 'text-slate-300 hover:text-slate-200']"
+        >
+          氛围特效
+        </button>
+      </div>
+      <!-- 组件内容 -->
+      <div class="p-3 max-h-[40vh] overflow-y-auto">
+        <!-- 核心底景 -->
+        <div v-if="selectedComponentTab === 'base'">
+          <div class="grid grid-cols-3 gap-2">
+            <button
+              v-for="item in visibleBaseScenes"
+              :key="item.id"
+              @click="selectBaseScene(item)"
+              @touchstart.prevent="selectBaseScene(item)"
+              class="rounded-lg overflow-hidden border-2 transition-all text-left card btn-hover"
+              :class="selectedBaseSceneId === item.id ? 'border-amber-500 ring-2 ring-amber-500/30' : 'border-slate-600 hover:border-slate-500'"
+            >
+              <img :src="item.img" :alt="item.name" class="w-full h-16 object-cover" />
+              <span class="block text-xs p-1 truncate bg-slate-900/80 text-slate-200">{{ item.name }}</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 场景核心 -->
+        <div v-else-if="selectedComponentTab === 'core'">
+          <div class="grid grid-cols-3 gap-2">
+            <button
+              v-for="item in themeGroups.g2_core"
+              :key="item.id"
+              @click="addToCanvas(item)"
+              @touchstart.prevent="addToCanvas(item)"
+              class="rounded-lg overflow-hidden border border-slate-600 hover:border-slate-500 transition-all text-left card btn-hover"
+            >
+              <img v-if="item.img" :src="item.img" :alt="item.name" class="w-full h-14 object-cover" />
+              <span v-else class="w-full h-14 flex items-center justify-center text-xs bg-slate-700/80">{{ item.name }}</span>
+              <span class="block text-xs p-1 truncate bg-slate-900/80 text-slate-200">{{ item.name }}</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 文化道具 -->
+        <div v-else-if="selectedComponentTab === 'props'">
+          <div class="grid grid-cols-3 gap-2">
+            <button
+              v-for="item in themeGroups.g3_props"
+              :key="item.id"
+              @click="addToCanvas(item)"
+              @touchstart.prevent="addToCanvas(item)"
+              class="rounded-lg overflow-hidden border border-slate-600 hover:border-slate-500 transition-all text-left card btn-hover"
+            >
+              <img v-if="item.img" :src="item.img" :alt="item.name" class="w-full h-14 object-cover" />
+              <span v-else class="w-full h-14 flex items-center justify-center text-xs bg-slate-700/80">{{ item.name }}</span>
+              <span class="block text-xs p-1 truncate bg-slate-900/80 text-slate-200">{{ item.name }}</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 氛围特效 -->
+        <div v-else-if="selectedComponentTab === 'vibe'">
+          <div class="grid grid-cols-3 gap-2">
+            <button
+              v-for="item in themeGroups.g4_vibe"
+              :key="item.id"
+              @click="addToCanvas(item)"
+              @touchstart.prevent="addToCanvas(item)"
+              class="rounded-lg overflow-hidden border border-slate-600 hover:border-slate-500 transition-all text-left card btn-hover"
+            >
+              <img v-if="item.img" :src="item.img" :alt="item.name" class="w-full h-14 object-cover" />
+              <span v-else class="w-full h-14 flex items-center justify-center text-xs bg-slate-700/80">{{ item.name }}</span>
+              <span class="block text-xs p-1 truncate bg-slate-900/80 text-slate-200">{{ item.name }}</span>
+            </button>
+          </div>
+        </div>
+        
+
+
+
+      </div>
+    </div>
+  </div>
+
+  <!-- PC端布局 -->
+  <div v-cloak class="hidden lg:flex flex-row min-h-screen lg:h-screen overflow-hidden">
+    <!-- 左侧：组件库 -->
+    <aside class="w-80 flex-shrink-0 bg-slate-800/80 border-r border-slate-700 overflow-y-auto flex flex-col">
+      <header class="p-4 border-b border-slate-700 bg-slate-800/95 z-10 lg:sticky lg:top-0">
+        <h1 class="text-lg font-bold text-amber-400">直播背景 DIY</h1>
+        <p class="text-xs text-slate-400 mt-2 mb-1">本次直播主题</p>
+        <div class="rounded-lg bg-amber-500/15 border border-amber-500/40 px-3 py-2 mb-2">
+          <p class="text-amber-300 font-medium text-sm leading-snug">{{ currentLiveThemeText || '加载中…' }}</p>
+        </div>
+        <div class="space-y-2">
+          <div class="flex gap-2">
+            <button
+              type="button"
+              @click="applyRandomLiveTheme"
+              class="flex-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-slate-900 text-xs font-medium py-2 btn-hover"
+            >
+              换一换
+            </button>
+          </div>
+          <!-- 分类选择 -->
+          <div>
+            <p class="text-xs text-slate-500 mb-1">选择分类</p>
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                v-for="category in categories"
+                :key="category.value"
+                @click="selectCategory(category.value)"
+                :class="['px-3 py-1.5 rounded text-xs font-medium transition-all btn-hover', selectedCategory === category.value ? 'bg-amber-500 text-slate-900' : 'bg-slate-700 hover:bg-slate-600']"
+              >
+                {{ category.label }}
+              </button>
+            </div>
+          </div>
+          <!-- 主题选择 -->
+          <div>
+            <p class="text-xs text-slate-500 mb-1">选择主题</p>
+            <select
+              v-model="currentThemeId"
+              @change="onThemeChange"
+              class="w-full rounded bg-slate-700 border border-slate-600 text-slate-200 text-xs py-2 px-2 min-w-0"
+            >
+              <option v-for="t in filteredThemes" :key="t.id" :value="t.id">{{ t.location }}</option>
+            </select>
+          </div>
+        </div>
+        <p class="text-xs text-slate-500 mt-1.5">左侧为当前主题对应组件，选底景后解锁更多</p>
+      </header>
+      <div class="p-3 space-y-4 flex-1">
+        <!-- Group 1: 核心底景 (始终显示) -->
+        <section>
+          <h2 class="text-sm font-semibold text-slate-300 mb-2 flex items-center gap-1">
+            <span class="inline-block w-2 h-2 rounded-full bg-amber-500"></span>
+            Group 1: 核心底景
+          </h2>
+          <div class="grid grid-cols-2 gap-2">
+            <button
+              v-for="item in visibleBaseScenes"
+              :key="item.id"
+              @click="selectBaseScene(item)"
+              class="canvas-item rounded-lg overflow-hidden border-2 transition-all text-left card btn-hover"
+              :class="selectedBaseSceneId === item.id ? 'border-amber-500 ring-2 ring-amber-500/30' : 'border-slate-600 hover:border-slate-500'"
+            >
+              <img :src="item.img" :alt="item.name" class="w-full h-20 object-cover" />
+              <span class="block text-xs p-1.5 truncate bg-slate-900/80">{{ item.name }}</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Group 2-5 (仅在选择底景后显示) -->
+        <template v-if="selectedBaseSceneId">
+          <section v-for="(group, gKey) in visibleComponentGroups" :key="gKey">
+            <h2 class="text-sm font-semibold text-slate-300 mb-2 flex items-center gap-1">
+              <span class="inline-block w-2 h-2 rounded-full bg-emerald-500"></span>
+              {{ group.label }}
+            </h2>
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                v-for="item in group.items"
+                :key="item.id"
+                @click="addToCanvas(item)"
+                class="canvas-item rounded-lg overflow-hidden border border-slate-600 hover:border-slate-500 transition-all text-left card btn-hover"
+              >
+                <img v-if="item.img" :src="item.img" :alt="item.name" class="w-full h-16 object-cover" />
+                <span v-else class="w-full h-16 flex items-center justify-center text-xs bg-slate-700/80">{{ item.name }}</span>
+                <span class="block text-xs p-1 truncate bg-slate-900/80 text-slate-200">{{ item.name }}</span>
+              </button>
+            </div>
+          </section>
+        </template>
+        <p v-else class="text-xs text-slate-500 italic">请先选择上方「核心底景」以解锁更多组件</p>
+      </div>
+    </aside>
+
+    <!-- 中间：9:16 画布区 -->
+    <main class="flex-1 flex flex-col items-center justify-center p-4 min-h-0">
+      <div class="flex items-center gap-4 mb-3">
+          <button
+            @click="togglePreviewMode"
+            class="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-slate-900 font-medium text-sm btn-hover"
+          >
+            {{ previewMode ? '退出预览' : '预览直播' }}
+          </button>
+          <button
+            v-if="!previewMode"
+            @click="downloadCover"
+            class="px-4 py-2 rounded-lg bg-slate-600 hover:bg-slate-500 text-sm btn-hover"
+          >
+            下载封面
+          </button>
+        </div>
+      <div
+        class="relative rounded-xl overflow-hidden shadow-2xl border-2 transition-all"
+        :class="previewMode ? 'border-transparent' : 'border-slate-600'"
+        style="width: min(360px, 90vw);"
+      >
+        <div
+          class="aspect-9-16 bg-slate-800 relative overflow-hidden"
+          ref="canvasEl"
+          :class="{ 'ring-0': previewMode, 'ring-2 ring-slate-500': !previewMode }"
+          @mousedown.self="selectedId = null"
+          @touchstart.self="selectedId = null"
+        >
+          <!-- 底景层 -->
+          <div
+            v-if="currentBackground"
+            class="absolute inset-0 z-0"
+          >
+            <img :src="currentBackground.img" :alt="currentBackground.name" class="w-full h-full object-cover" />
+          </div>
+          <div v-else class="absolute inset-0 z-0 bg-slate-700 flex items-center justify-center text-slate-500 text-sm">
+            请从左侧选择核心底景
+          </div>
+
+          <!-- 已添加组件层 -->
+          <div
+            v-for="comp in canvasItems"
+            :key="comp.uid"
+            class="absolute z-10 canvas-item select-none"
+            :style="{
+              left: comp.x + 'px',
+              top: comp.y + 'px',
+              width: (comp.w * comp.scale) + 'px',
+              height: (comp.h * comp.scale) + 'px',
+            }"
+            :class="{ 'ring-2 ring-amber-400': selectedId === comp.uid, 'anim-cloud': comp.anim === 'cloud', 'anim-smoke': comp.anim === 'smoke', 'anim-neon': comp.anim === 'neon', 'anim-bounce': comp.anim === 'bounce', 'anim-fade': comp.anim === 'fade' }"
+            @mousedown.prevent="startDrag(comp, $event)"
+            @touchstart.prevent="startDrag(comp, $event)"
+          >
+            <img
+              v-if="comp.type === 'image'"
+              :src="comp.img"
+              :alt="comp.name"
+              class="w-full h-full object-contain pointer-events-none"
+              draggable="false"
+            />
+            <div v-else class="w-full h-full rounded bg-amber-500/20 border border-amber-400/50 flex items-center justify-center text-amber-300 text-xs px-1 text-center">
+              {{ comp.name }}
+            </div>
+            <!-- 选中时：删除 + 缩放 + 拖拽手柄 -->
+            <template v-if="!previewMode && selectedId === comp.uid">
+              <button
+                @click.stop="removeFromCanvas(comp.uid)"
+                @touchstart.stop.prevent="removeFromCanvas(comp.uid)"
+                class="absolute -top-2 -right-2 w-8 h-8 rounded-full bg-red-500 hover:bg-red-400 text-white flex items-center justify-center text-3xl font-bold z-20"
+              >
+                &times;
+              </button>
+              <!-- 拖拽手柄 -->
+              <div 
+                class="absolute top-0 left-0 w-3 h-3 bg-amber-500 rounded-tl cursor-nwse-resize z-20"
+                @mousedown.prevent="startResize(comp, 'nw', $event)"
+                @touchstart.prevent="startResize(comp, 'nw', $event)"
+              ></div>
+              <div 
+                class="absolute top-0 right-0 w-3 h-3 bg-amber-500 rounded-tr cursor-nesw-resize z-20"
+                @mousedown.prevent="startResize(comp, 'ne', $event)"
+                @touchstart.prevent="startResize(comp, 'ne', $event)"
+              ></div>
+              <div 
+                class="absolute bottom-0 left-0 w-3 h-3 bg-amber-500 rounded-bl cursor-nesw-resize z-20"
+                @mousedown.prevent="startResize(comp, 'sw', $event)"
+                @touchstart.prevent="startResize(comp, 'sw', $event)"
+              ></div>
+              <div 
+                class="absolute bottom-0 right-0 w-3 h-3 bg-amber-500 rounded-br cursor-nwse-resize z-20"
+                @mousedown.prevent="startResize(comp, 'se', $event)"
+                @touchstart.prevent="startResize(comp, 'se', $event)"
+              ></div>
+              <div 
+                class="absolute top-1/2 left-0 -translate-y-1/2 w-1 h-6 bg-amber-500 cursor-ew-resize z-20"
+                @mousedown.prevent="startResize(comp, 'w', $event)"
+                @touchstart.prevent="startResize(comp, 'w', $event)"
+              ></div>
+              <div 
+                class="absolute top-1/2 right-0 -translate-y-1/2 w-1 h-6 bg-amber-500 cursor-ew-resize z-20"
+                @mousedown.prevent="startResize(comp, 'e', $event)"
+                @touchstart.prevent="startResize(comp, 'e', $event)"
+              ></div>
+              <div 
+                class="absolute top-0 left-1/2 -translate-x-1/2 w-6 h-1 bg-amber-500 cursor-ns-resize z-20"
+                @mousedown.prevent="startResize(comp, 'n', $event)"
+                @touchstart.prevent="startResize(comp, 'n', $event)"
+              ></div>
+              <div 
+                class="absolute bottom-0 left-1/2 -translate-x-1/2 w-6 h-1 bg-amber-500 cursor-ns-resize z-20"
+                @mousedown.prevent="startResize(comp, 's', $event)"
+                @touchstart.prevent="startResize(comp, 's', $event)"
+              ></div>
+            </template>
+          </div>
+
+          <!-- 主播 + 标题 叠加层（来自 g5_host） -->
+          <div v-if="currentTheme && currentBackground && hostLabel" class="absolute bottom-0 left-0 right-0 z-20 p-3 bg-gradient-to-t from-black/80 to-transparent">
+            <p class="text-amber-300 text-sm truncate anim-breathe">{{ hostLabel }}</p>
+          </div>
+
+          <!-- 预览模式时的全屏氛围遮罩（使用主题 baseColor） -->
+          <div v-if="previewMode && currentTheme && currentTheme.baseColor" class="absolute inset-0 z-30 pointer-events-none" :style="{ background: `linear-gradient(to top, ${currentTheme.baseColor}20, transparent)` }"></div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const { createApp, ref, computed, onMounted } = Vue;
+
+    const UNSPLASH = (id, w = 400, h = 600) =>
+      `https://images.unsplash.com/photo-${id}?w=${w}&h=${h}&fit=crop&q=80`;
+
+    // 动画名映射：JSON animate → 现有 CSS 类
+    const ANIM_MAP = { rise: 'smoke', glow: 'neon', bounce: 'bounce', fade: 'fade' };
+
+    const THEMES_JSON = {
+      themes: [
+        // 自然景观类
+
+        {
+          id: 'natural_lanyuegu',
+          category: '自然景观类',
+          location: '蓝月谷',
+          baseColor: '#0099CC',
+          groups: {
+            g1_base: [{ id: 'ly_bg', name: '玉龙雪山下的蓝宝石湖泊全景', src: '蓝月谷底景.png' }],
+            g2_core: [
+              { id: 'ly_c1', name: '奶白色阶梯水台', src: '蓝月谷 水台.png' },
+              { id: 'ly_c2', name: '雪山倒影', src: '蓝月谷 雪山倒影.png' },
+              { id: 'ly_c3', name: '祈福风铃', src: '蓝月谷 风铃.png' },
+            ],
+            g3_props: [
+              { id: 'ly_p1', name: '木茶几', src: '蓝月谷 木茶几.png' },
+              { id: 'ly_p2', name: '茶杯', src: '蓝月谷 茶杯.png' },
+              { id: 'ly_p3', name: '牦牛玩偶', src: '蓝月谷 牦牛玩偶.png' },
+            ],
+            g4_vibe: [
+              { id: 'ly_v1', name: '水面波光', src: '蓝月谷 波光.png', animate: 'bounce' },
+              { id: 'ly_v2', name: '山间轻雾', src: '蓝月谷 山间轻雾.png', animate: 'rise' },
+            ],
+            g5_host: [{ id: 'ly_h1', name: '消失的地平线：丽雅蓝月谷', type: 'template' }],
+          },
+        },
+
+        // 文化体验类
+        {
+          id: 'culture_terracotta',
+          category: '文化体验类',
+          location: '兵马俑考古坑',
+          baseColor: '#8B4513',
+          groups: {
+            g1_base: [{ id: 'tc_bg', name: '兵马俑一号坑全景', src: '兵马俑底景.jpg' }],
+            g2_core: [
+              { id: 'tc_c1', name: '陶俑阵列', src: '兵马俑陶俑整列.png' },
+              { id: 'tc_c3', name: '秦代兵器', src: '兵马俑 兵器.png' },
+            ],
+            g3_props: [
+              { id: 'tc_p1', name: '洛阳铲', src: '兵马俑 洛阳铲.png' },
+              { id: 'tc_p2', name: '仿制陶俑', src: '兵马俑 陶俑.png' },
+              { id: 'tc_p3', name: '考古记录本', src: '兵马俑 记录本.png' },
+            ],
+            g4_vibe: [
+              { id: 'tc_v2', name: '土黄色沙尘', src: '兵马俑 沙尘.png', animate: 'rise' },
+              { id: 'tc_v3', name: '火把光影', src: '兵马俑 火把.png', animate: 'glow' },
+            ],
+            g5_host: [{ id: 'tc_h1', name: '秦俑密码｜探秘地下军团', type: 'template' }],
+          },
+        },
+        {
+          id: 'culture_garden',
+          category: '文化体验类',
+          location: '苏州园林戏台',
+          baseColor: '#2F4F2F',
+          groups: {
+            g1_base: [{ id: 'gy_bg', name: '沧浪亭/拙政园的漏窗与戏台全景', src: '苏州底景.jpg' }],
+            g2_core: [
+              { id: 'gy_c1', name: '假山叠石', src: '假山.png' },
+              { id: 'gy_c2', name: '飞檐翘角', src: '飞檐.png' },
+              { id: 'gy_c3', name: '太湖石', src: '苏州 太湖石.png' },
+            ],
+            g3_props: [
+              { id: 'gy_p1', name: '苏绣折扇', src: '苏州折扇.png' },
+              { id: 'gy_p2', name: '精致茶具', src: '苏州茶具.png' },
+              { id: 'gy_p3', name: '琵琶/古筝', src: '苏州 古筝.png' },
+            ],
+            g4_vibe: [
+              { id: 'gy_v1', name: '园林木窗', src: '苏州 木窗.png' },
+              { id: 'gy_v2', name: '柳枝摇曳', src: '柳枝.png' },
+            ],
+            g5_host: [{ id: 'gy_h1', name: '苏式慢生活：戏台听昆曲', type: 'template' }],
+          },
+        },
+
+        // 美食探索类
+
+        {
+          id: 'food_pozi',
+          category: '美食探索类',
+          location: '坡子街臭豆腐摊',
+          baseColor: '#333333',
+          groups: {
+            g1_base: [{ id: 'pz_bg', name: '长沙坡子街火辣的街头实景', src: '坡子街底景.jpg' }],
+            g2_core: [
+              { id: 'pz_c1', name: '火宫殿招牌', src: '坡子街 火宫殿.png' },
+              { id: 'pz_c2', name: '臭豆腐大油锅', src: '坡子街 臭豆腐.png' },
+              { id: 'pz_c3', name: '红色塑料凳', src: '坡子街 红色塑料椅.png' },
+            ],
+            g3_props: [
+              { id: 'pz_p1', name: '湘绣', src: '坡子街 湘绣.png' },
+              { id: 'pz_p2', name: '长沙方言折扇', src: '坡子街 折扇.png' },
+              { id: 'pz_p3', name: '茶颜杯子', src: '坡子街 茶颜杯子.png' },
+            ],
+            g4_vibe: [
+              { id: 'pz_v1', name: '油烟升腾动画', src: '坡子街 油烟.png', animate: 'rise' },
+              { id: 'pz_v2', name: '方言文字弹幕', src: '坡子街 方言.png', animate: 'bounce' },
+            ],
+            g5_host: [{ id: 'pz_h1', name: '长沙胃：坡子街臭豆腐挑战', type: 'template' }],
+          },
+        },
+        {
+          id: 'food_night',
+          category: '美食探索类',
+          location: '夜市大排档',
+          baseColor: '#333333',
+          groups: {
+            g1_base: [{ id: 'ns_bg', name: '烟火缭绕的露天餐区', src: '夜市大排档底景.jpg' }],
+            g2_core: [
+              { id: 'ns_c1', name: '烧烤架', src: '夜市 烧烤架.png' },
+              { id: 'ns_c2', name: '冰镇啤酒', src: '夜市 啤酒.png' },
+              { id: 'ns_c3', name: '折叠圆桌', src: '夜市 圆桌.png' },
+            ],
+            g3_props: [
+              { id: 'ns_p1', name: '麻辣龙虾盆', src: '夜市 小龙虾.png' },
+              { id: 'ns_p2', name: '撸串铁盘', src: '夜市 撸串铁盘.png' },
+              { id: 'ns_p3', name: '一次性手套', src: '夜市大排档 一次性手套.png' },
+            ],
+            g4_vibe: [
+              { id: 'ns_v1', name: '炭火星子', src: '夜市 炭火星.png', animate: 'bounce' },
+              { id: 'ns_v2', name: '升腾热气动画', src: '夜市 升腾热气.png', animate: 'rise' },
+            ],
+            g5_host: [{ id: 'ns_h1', name: '深夜食堂：大排档灵魂烧烤', type: 'template' }],
+          },
+        },
+        // 城市观光类
+
+
+        {
+          id: 'city_guangzhou',
+          category: '城市观光类',
+          location: '广州塔夜景',
+          baseColor: '#0066CC',
+          groups: {
+            g1_base: [{ id: 'gz_bg', name: '珠江边的"小蛮腰"广州塔全景', src: '广州塔夜景底景.jpg' }],
+            g2_core: [
+              { id: 'gz_c1', name: '猎德大桥', src: '广州塔 猎德大桥.png' },
+              { id: 'gz_c2', name: '珠江夜游船', src: '广州塔 珠江夜游船.png' },
+            ],
+            g3_props: [
+              { id: 'gz_p1', name: '广式点心蒸笼', src: '广州塔 广式点心.png' },
+              { id: 'gz_p2', name: '粤剧玩偶', src: '广州塔 粤剧玩偶.png' },
+              { id: 'gz_p3', name: '夜游船票', src: '广州塔 珠江夜游船票.png' },
+            ],
+            g4_vibe: [
+              { id: 'gz_v2', name: '江面流光倒影', src: '广州塔江面倒影.png', animate: 'bounce' },
+            ],
+            g5_host: [{ id: 'gz_h1', name: '广州好嘢：珠江畔的小蛮腰', type: 'template' }],
+          },
+        },
+      ],
+    };
+
+    const themeList = THEMES_JSON.themes;
+    const THEME_IDS = themeList.map((t) => t.id);
+
+    function normalizeItem(it) {
+      const img = it.src || (it.animate ? UNSPLASH('1559323543-3b2d6d6d6d6d', 200, 150) : '');
+      const anim = it.animate ? ANIM_MAP[it.animate] || it.animate : null;
+      return { id: it.id, name: it.name, img, anim, type: it.type };
+    }
+
+    function getThemeGroups(theme) {
+      if (!theme || !theme.groups) return { g1_base: [], g2_core: [], g3_props: [], g4_vibe: [], g5_host: [] };
+      return {
+        g1_base: (theme.groups.g1_base || []).map((b) => ({ id: b.id, name: b.name, img: b.src })),
+        g2_core: (theme.groups.g2_core || []).map(normalizeItem),
+        g3_props: (theme.groups.g3_props || []).map(normalizeItem),
+        g4_vibe: (theme.groups.g4_vibe || []).map(normalizeItem),
+        g5_host: theme.groups.g5_host || [],
+      };
+    }
+
+    const LIVE_THEMES = [
+      // 自然景观类
+      { themeId: 'natural_lanyuegu', sceneId: 'ly_bg', text: '消失的地平线：丽雅蓝月谷' },
+      // 文化体验类
+      { themeId: 'culture_terracotta', sceneId: 'tc_bg', text: '秦俑密码｜探秘地下军团' },
+      { themeId: 'culture_garden', sceneId: 'gy_bg', text: '苏式慢生活：戏台听昆曲' },
+      // 美食探索类
+      { themeId: 'food_pozi', sceneId: 'pz_bg', text: '长沙胃：坡子街臭豆腐挑战' },
+      { themeId: 'food_night', sceneId: 'ns_bg', text: '深夜食堂：大排档灵魂烧烤' },
+      // 城市观光类
+      { themeId: 'city_guangzhou', sceneId: 'gz_bg', text: '广州好嘢：珠江畔的小蛮腰' },
+    ];
+
+    createApp({
+      setup() {
+        const currentLiveThemeText = ref('');
+        const currentThemeId = ref(THEME_IDS[0]);
+        const randomPickedSceneId = ref(null);
+        const selectedBaseSceneId = ref(null);
+        const canvasItems = ref([]);
+        const selectedId = ref(null);
+        const previewMode = ref(false);
+        const canvasEl = ref(null);
+        const dragState = ref({ comp: null, startX: 0, startY: 0, origX: 0, origY: 0 });
+        const resizeState = ref({ comp: null, startX: 0, startY: 0, origW: 0, origH: 0, origX: 0, origY: 0, handle: '' });
+        const selectedCategory = ref('all');
+        const selectedComponentTab = ref('base');
+        const categories = [
+          { label: '全部', value: 'all' },
+          { label: '自然景观类', value: '自然景观类' },
+          { label: '文化体验类', value: '文化体验类' },
+          { label: '美食探索类', value: '美食探索类' },
+          { label: '城市观光类', value: '城市观光类' }
+        ];
+
+        const currentTheme = computed(() => themeList.find((t) => t.id === currentThemeId.value) || null);
+        const currentThemeLabel = computed(() => currentTheme.value ? `${currentTheme.value.location}（${currentTheme.value.category}）` : '-');
+
+        const filteredThemes = computed(() => {
+          if (selectedCategory.value === 'all') return themeList;
+          return themeList.filter(t => t.category === selectedCategory.value);
+        });
+
+        function syncLiveThemeTextForCurrentTheme() {
+          const t = LIVE_THEMES.find((item) => item.themeId === currentThemeId.value);
+          if (t) {
+            currentLiveThemeText.value = t.text;
+          } else if (currentTheme.value) {
+            currentLiveThemeText.value = currentThemeLabel.value;
+          }
+        }
+
+        const themeGroups = computed(() => {
+          const theme = currentTheme.value;
+          console.log('currentTheme:', theme);
+          if (!theme) {
+            console.log('No theme selected');
+            return { g1_base: [], g2_core: [], g3_props: [], g4_vibe: [], g5_host: [] };
+          }
+          const groups = getThemeGroups(theme);
+          console.log('themeGroups:', groups);
+          console.log('g2_core length:', groups.g2_core.length);
+          console.log('g3_props length:', groups.g3_props.length);
+          console.log('g4_vibe length:', groups.g4_vibe.length);
+          return groups;
+        });
+
+        const visibleBaseScenes = computed(() => {
+          const g1 = themeGroups.value.g1_base;
+          if (!g1.length) return [];
+          if (randomPickedSceneId.value) return g1.filter((b) => b.id === randomPickedSceneId.value);
+          return g1;
+        });
+
+        const visibleComponentGroups = computed(() => {
+          const g = themeGroups.value;
+          return [
+            { label: 'Group 2: 场景核心', items: g.g2_core },
+            { label: 'Group 3: 文化道具', items: g.g3_props },
+            { label: 'Group 4: 氛围特效', items: g.g4_vibe },
+          ].filter((grp) => grp.items.length > 0);
+        });
+
+        const currentBackground = computed(() => {
+          const g1 = themeGroups.value.g1_base;
+          const found = g1.find((b) => b.id === selectedBaseSceneId.value);
+          return found ? { img: found.img, name: found.name } : null;
+        });
+
+        const hostLabel = computed(() => {
+          const h = themeGroups.value.g5_host;
+          return (h && h[0] && h[0].name) ? h[0].name : '';
+        });
+
+        const themeIds = THEME_IDS;
+
+        function applyRandomLiveTheme() {
+          const t = LIVE_THEMES[Math.floor(Math.random() * LIVE_THEMES.length)];
+          currentThemeId.value = t.themeId;
+          currentLiveThemeText.value = t.text;
+          randomPickedSceneId.value = t.sceneId || null;
+          selectedBaseSceneId.value = t.sceneId || null;
+          canvasItems.value = [];
+          selectedId.value = null;
+        }
+
+        function selectCategory(category) {
+          selectedCategory.value = category;
+          // 选择第一个主题
+          if (filteredThemes.value.length > 0) {
+            currentThemeId.value = filteredThemes.value[0].id;
+            onThemeChange();
+          }
+        }
+
+        function onThemeChange() {
+          randomPickedSceneId.value = null;
+          selectedBaseSceneId.value = null;
+          canvasItems.value = [];
+          selectedId.value = null;
+          syncLiveThemeTextForCurrentTheme();
+        }
+
+        function selectBaseScene(item) {
+          selectedBaseSceneId.value = item.id;
+          selectedId.value = null;
+        }
+
+        let uid = 0;
+        function addToCanvas(item) {
+          console.log('addToCanvas called with item:', item);
+          // 固定值，确保在任何环境下都能添加组件
+          const canvasWidth = 320;
+          const canvasHeight = 568;
+          const w = Math.min(120, canvasWidth * 0.35);
+          const h = item.img ? w : 40;
+          
+          // 计算位置，确保组件在画布内
+          const x = Math.max(0, (canvasWidth - w) / 2 + (canvasItems.value.length % 3) * 30 - 30);
+          const y = Math.max(0, (canvasHeight - h) / 2 + (canvasItems.value.length % 2) * 40 - 40);
+          
+          const newItem = {
+            uid: ++uid,
+            ...item,
+            type: item.img ? 'image' : 'label',
+            x,
+            y,
+            w,
+            h,
+            scale: 1,
+            anim: item.anim || null,
+          };
+          
+          console.log('Adding new item to canvas:', newItem);
+          // 确保canvasItems是响应式的
+          canvasItems.value = [...canvasItems.value, newItem];
+          console.log('Canvas items after add:', canvasItems.value);
+          console.log('Canvas items length:', canvasItems.value.length);
+        }
+
+        function removeFromCanvas(uidToRemove) {
+          canvasItems.value = canvasItems.value.filter((c) => c.uid !== uidToRemove);
+          if (selectedId.value === uidToRemove) selectedId.value = null;
+        }
+
+        function setScale(uidToSet, scale) {
+          const c = canvasItems.value.find((x) => x.uid === uidToSet);
+          if (c) c.scale = scale;
+        }
+
+        function startDrag(comp, ev) {
+          if (previewMode.value) return;
+          
+          // 阻止默认行为，避免滚动
+          if (ev.preventDefault) {
+            ev.preventDefault();
+          }
+          
+          const e = ev.touches ? ev.touches[0] : ev;
+          const clientX = e.clientX;
+          const clientY = e.clientY;
+          selectedId.value = comp.uid;
+          dragState.value = { comp, startX: clientX, startY: clientY, origX: comp.x, origY: comp.y };
+          document.addEventListener('mousemove', onDrag);
+          document.addEventListener('mouseup', endDrag);
+          document.addEventListener('touchmove', onDrag, { passive: false });
+          document.addEventListener('touchend', endDrag);
+        }
+
+        function onDrag(ev) {
+          // 阻止默认行为，避免滚动
+          if (ev.preventDefault) {
+            ev.preventDefault();
+          }
+          
+          const e = ev.touches ? ev.touches[0] : ev;
+          const dx = e.clientX - dragState.value.startX;
+          const dy = e.clientY - dragState.value.startY;
+          const comp = dragState.value.comp;
+          const canvasWidth = 320;
+          const canvasHeight = 568;
+          const cw = comp.w * comp.scale;
+          const ch = comp.h * comp.scale;
+          
+          // 计算新位置
+          const newX = dragState.value.origX + dx;
+          const newY = dragState.value.origY + dy;
+          
+          // 限制在画布内
+          comp.x = Math.max(0, Math.min(canvasWidth - cw, newX));
+          comp.y = Math.max(0, Math.min(canvasHeight - ch, newY));
+        }
+
+        function startResize(comp, handle, ev) {
+          if (previewMode.value) return;
+          const e = ev.touches ? ev.touches[0] : ev;
+          const clientX = e.clientX;
+          const clientY = e.clientY;
+          selectedId.value = comp.uid;
+          resizeState.value = {
+            comp,
+            handle,
+            startX: clientX,
+            startY: clientY,
+            origW: comp.w * comp.scale,
+            origH: comp.h * comp.scale,
+            origX: comp.x,
+            origY: comp.y
+          };
+          document.addEventListener('mousemove', onResize);
+          document.addEventListener('mouseup', endResize);
+          document.addEventListener('touchmove', onResize, { passive: false });
+          document.addEventListener('touchend', endResize);
+        }
+
+        function onResize(ev) {
+          const e = ev.touches ? ev.touches[0] : ev;
+          const dx = e.clientX - resizeState.value.startX;
+          const dy = e.clientY - resizeState.value.startY;
+          const { comp, handle, origW, origH, origX, origY } = resizeState.value;
+          
+          let newW = origW;
+          let newH = origH;
+          let newX = origX;
+          let newY = origY;
+          
+          // 根据手柄位置计算新的尺寸和位置
+          switch (handle) {
+            case 'nw':
+              newW = Math.max(20, origW - dx);
+              newH = Math.max(20, origH - dy);
+              newX = origX + dx;
+              newY = origY + dy;
+              break;
+            case 'ne':
+              newW = Math.max(20, origW + dx);
+              newH = Math.max(20, origH - dy);
+              newY = origY + dy;
+              break;
+            case 'sw':
+              newW = Math.max(20, origW - dx);
+              newH = Math.max(20, origH + dy);
+              newX = origX + dx;
+              break;
+            case 'se':
+              newW = Math.max(20, origW + dx);
+              newH = Math.max(20, origH + dy);
+              break;
+            case 'w':
+              newW = Math.max(20, origW - dx);
+              newX = origX + dx;
+              break;
+            case 'e':
+              newW = Math.max(20, origW + dx);
+              break;
+            case 'n':
+              newH = Math.max(20, origH - dy);
+              newY = origY + dy;
+              break;
+            case 's':
+              newH = Math.max(20, origH + dy);
+              break;
+          }
+          
+          // 计算新的缩放比例
+          const newScale = newW / comp.w;
+          
+          // 更新组件的位置和缩放
+          comp.x = newX;
+          comp.y = newY;
+          comp.scale = newScale;
+        }
+
+        function endResize() {
+          document.removeEventListener('mousemove', onResize);
+          document.removeEventListener('mouseup', endResize);
+          document.removeEventListener('touchmove', onResize);
+          document.removeEventListener('touchend', endResize);
+          resizeState.value = { comp: null, startX: 0, startY: 0, origW: 0, origH: 0, origX: 0, origY: 0, handle: '' };
+        }
+
+        function endDrag() {
+          document.removeEventListener('mousemove', onDrag);
+          document.removeEventListener('mouseup', endDrag);
+          document.removeEventListener('touchmove', onDrag);
+          document.removeEventListener('touchend', endDrag);
+          dragState.value = { comp: null, startX: 0, startY: 0, origX: 0, origY: 0 };
+        }
+
+        function togglePreviewMode() {
+          previewMode.value = !previewMode.value;
+        }
+
+        function downloadCover() {
+          console.log('=== 开始下载封面 ===');
+          
+          // 首先检查是否有底景
+          if (!currentBackground.value) {
+            console.error('❌ 未选择核心底景');
+            alert('请先选择核心底景');
+            return;
+          }
+          
+          // 创建一个隐藏的 canvas 元素
+          const canvas = document.createElement('canvas');
+          const width = 720;
+          const height = 1280;
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          
+          // 绘制白色背景
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, width, height);
+          
+          // 计算缩放比例
+          const scaleFactor = width / 320; // 假设原始画布宽度为 320
+          
+          // 绘制底图
+          const backgroundImg = new Image();
+          
+          // 添加 crossOrigin 属性，支持跨域图片
+          backgroundImg.crossOrigin = 'anonymous';
+          backgroundImg.src = currentBackground.value.img;
+          
+          // 使用 Image.onload/Image.onerror 事件判断底图是否加载成功
+          backgroundImg.onload = function() {
+            console.log('✅ 底景图片加载成功');
+            
+            // 绘制底景
+            ctx.drawImage(backgroundImg, 0, 0, width, height);
+            
+            // 绘制组件
+            let loadedCount = 0;
+            const totalComponents = canvasItems.value.length;
+            
+            if (totalComponents === 0) {
+              // 没有组件，直接下载
+              downloadCanvas();
+              return;
+            }
+            
+            canvasItems.value.forEach((comp, index) => {
+              if (comp.type === 'image' && comp.img) {
+                const compImg = new Image();
+                
+                // 添加 crossOrigin 属性，支持跨域图片
+                compImg.crossOrigin = 'anonymous';
+                compImg.src = comp.img;
+                
+                compImg.onload = function() {
+                  console.log(`✅ 组件 ${index + 1} 加载成功`);
+                  
+                  // 计算组件位置和大小
+                  const compWidth = (comp.w * comp.scale) * scaleFactor;
+                  const compHeight = (comp.h * comp.scale) * scaleFactor;
+                  const compX = comp.x * scaleFactor;
+                  const compY = comp.y * scaleFactor;
+                  
+                  // 绘制组件
+                  ctx.drawImage(compImg, compX, compY, compWidth, compHeight);
+                  
+                  loadedCount++;
+                  if (loadedCount === totalComponents) {
+                    downloadCanvas();
+                  }
+                };
+                
+                compImg.onerror = function() {
+                  console.error(`❌ 组件 ${index + 1} 加载失败:`, comp.img);
+                  loadedCount++;
+                  if (loadedCount === totalComponents) {
+                    downloadCanvas();
+                  }
+                };
+              } else {
+                // 非图片组件，跳过
+                loadedCount++;
+                if (loadedCount === totalComponents) {
+                  downloadCanvas();
+                }
+              }
+            });
+          };
+          
+          backgroundImg.onerror = function() {
+            console.error('❌ 底景图片加载失败:', currentBackground.value.img);
+            alert('底景图片加载失败，请重试');
+          };
+          
+          function downloadCanvas() {
+            console.log('✅ 所有内容绘制完成，开始下载');
+            
+            try {
+              // 使用 toDataURL 方法
+              const dataUrl = canvas.toDataURL('image/png');
+              console.log('生成的 DataURL 长度:', dataUrl.length);
+              
+              // 创建下载链接
+              const a = document.createElement('a');
+              a.href = dataUrl;
+              a.download = 'live-cover.png';
+              
+              document.body.appendChild(a);
+              
+              setTimeout(() => {
+                a.click();
+                setTimeout(() => {
+                  document.body.removeChild(a);
+                }, 100);
+                alert('封面下载已开始，请检查浏览器下载栏');
+              }, 100);
+              
+            } catch (error) {
+              console.error('❌ 下载失败:', error);
+              // 捕获 toDataURL() 抛出的异常，当错误信息包含 Tainted canvases 时，提示用户
+              if (error.message && error.message.includes('Tainted canvases')) {
+                console.warn('⚠️ 检测到 Tainted Canvas 错误');
+                alert('无法导出：当前底图来自跨域源或本地文件，请用本地服务器打开页面后重试');
+              } else {
+                alert('下载失败：' + (error.message || '未知错误'));
+              }
+            }
+            
+            console.log('=== 下载封面流程结束 ===');
+          }
+        }
+
+        onMounted(() => {
+          applyRandomLiveTheme();
+          // 确保刚进入时和手动切换时，顶部「本次直播主题」与当前主题保持一致
+          syncLiveThemeTextForCurrentTheme();
+          if (window.lucide) lucide.createIcons();
+        });
+
+        return {
+          themeList,
+          themeIds,
+          currentLiveThemeText,
+          currentThemeId,
+          currentTheme,
+          currentThemeLabel,
+          hostLabel,
+          applyRandomLiveTheme,
+          selectedBaseSceneId,
+          visibleBaseScenes,
+          visibleComponentGroups,
+          themeGroups,
+          currentBackground,
+          canvasItems,
+          selectedId,
+          previewMode,
+          canvasEl,
+          onThemeChange,
+          selectBaseScene,
+          addToCanvas,
+          removeFromCanvas,
+          setScale,
+          startDrag,
+          startResize,
+          togglePreviewMode,
+          downloadCover,
+          categories,
+          selectedCategory,
+          selectedComponentTab,
+          filteredThemes,
+          selectCategory,
+        };
+      },
+    }).mount('#app');
+  </script>
+</body>
+</html>
